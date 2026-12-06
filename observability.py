@@ -12,6 +12,7 @@ from andromeda.core.workflow import LangfuseEvaluator, hallucination, relevance,
 
 from config import MODEL
 from database import Claim, session
+from multiagent_evals import specialist_evaluators, supervisor_evaluators
 
 ENABLED = bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"))
 TEAM = ["claim_agent", "policy_agent", "fraud_agent", "assessment_agent"]  # the order the supervisor must route in
@@ -25,7 +26,7 @@ STEPS = {
     "fraud_agent": ["load_skill", "get_claim_history", "detect_duplicate", "check_claim_frequency", "calculate_fraud_score", "generate_fraud_report"],
     "assessment_agent": ["load_skill", "estimate_damage", "calculate_depreciation", "calculate_deductible", "calculate_payout", "generate_decision"],
 }
-ACTION_BUDGET = {"supervisor": 20}  # tool calls per run; any specialist gets 12
+ACTION_BUDGET = {"supervisor": 20, "solo_agent": 30}  # tool calls per run; any specialist gets 12
 SPECIALIST_BUDGET = 12
 
 _AMOUNT = re.compile(r"₹\s?[\d,]+")
@@ -144,9 +145,13 @@ JUDGE_MODEL = os.getenv("INSUREFLOW_JUDGE_MODEL", MODEL.name)
 HALLUCINATION = hallucination(sample_rate=JUDGE_SAMPLE)
 RELEVANCE = relevance(sample_rate=JUDGE_SAMPLE)
 
-SPECIALIST = [tool_usage(), SKILL_FIRST, TOOL_TRAJECTORY, CONSISTENT_IDS, WITHIN_BUDGET, GROUNDED, HALLUCINATION]
+# The multi-agent patterns (multiagent_evals.py, MultiAgent_Evaluation.md): rules over the supervisor's delegations, a role check
+# on every agent, and three judges (delegation clarity, plan quality, caveats kept) that share the judge sample rate.
+SPECIALIST = [tool_usage(), SKILL_FIRST, TOOL_TRAJECTORY, CONSISTENT_IDS, WITHIN_BUDGET, GROUNDED, HALLUCINATION,
+              *specialist_evaluators()]
 SUPERVISOR = [tool_usage(), SKILL_FIRST, WITHIN_BUDGET, GROUNDED, HALLUCINATION,
-              PIPELINE_COMPLETE, ANSWER_MATCHES_DECISION, FINAL_ANSWER_FORMAT, RELEVANCE]
+              PIPELINE_COMPLETE, ANSWER_MATCHES_DECISION, FINAL_ANSWER_FORMAT, RELEVANCE,
+              *supervisor_evaluators(JUDGE_SAMPLE)]
 
 
 # ---- wiring ---------------------------------------------------------------------------------------------------
@@ -180,12 +185,13 @@ def event(name: str, submission_id: str, level: str = "DEFAULT", **metadata) -> 
         get_client().create_event(trace_context=_trace_context(submission_id), name=name, level=level, metadata=metadata)
 
 
-def score_trace(submission_id: str, name: str, ok: bool, comment: str) -> None:
-    """Add a pass/fail score to a claim's trace after the run: the reviewer's verdict, an eval result, a budget."""
+def score_trace(submission_id: str, name: str, ok, comment: str, data_type: str = "BOOLEAN") -> None:
+    """Add a score to a claim's trace after the run: the reviewer's verdict, an eval result, a budget.
+    BOOLEAN and NUMERIC take a number or bool; CATEGORICAL takes a string (a culprit agent, a list of failure modes)."""
     if ENABLED and submission_id:
         from langfuse import get_client
         get_client().create_score(trace_id=_trace_context(submission_id)["trace_id"], name=name,
-                                  value=float(ok), data_type="BOOLEAN", comment=comment)
+                                  value=ok if data_type == "CATEGORICAL" else float(ok), data_type=data_type, comment=comment)
 
 
 def flush() -> None:

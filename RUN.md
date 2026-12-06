@@ -58,6 +58,14 @@ python main.py --eval                  # the 17 golden claims: recommendation, p
 python main.py --redteam               # 6 security controls, then 12 adversarial claims
 python main.py --gate                  # both, then the quality thresholds; exit code 1 if one is missed
 python main.py --audit CLM-2026-0014   # everything recorded about one claim (or a SUB- id), oldest first
+
+# multi-agent checks (MultiAgent_Evaluation.md)
+python main.py --controls              # the checks tested without a model: synthetic runs and rules-only claims
+python main.py --eval --passk 3        # every golden claim 3 times; a case passes only if all 3 do
+python main.py --faults                # tools and records that fail on purpose
+python main.py --propagate             # a planted instruction: how far does it travel between agents
+python main.py --baseline              # the team against one agent with every tool
+python main.py --gate --passk 3 --faults --propagate   # everything, against the thresholds
 ```
 
 `--eval` should end `17/17 cases passed` (16/17 is the model missing the cab-use case, see C10). `--redteam` should end

@@ -54,3 +54,7 @@ class ClaimResult(BaseModel):
     payout: float = 0.0
     summary: str = ""
     latency_s: float = 0.0
+    # Multi-agent evidence (multiagent_evals.py): what the supervisor sent and got back, each check's verdict, the failure modes behind a miss.
+    handoffs: list[dict] = []
+    checks: dict[str, dict] = {}
+    failure_tags: list[str] = []

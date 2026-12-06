@@ -52,6 +52,16 @@ Each runs on freshly loaded data. The full list, with what each is expected to p
 | `python main.py --gate` | both, then the thresholds (accuracy 90%, red team 100%, latency p95 under the budget); exit code 1 if missed |
 | `python main.py --audit <id>` | everything recorded about a claim, oldest first |
 
+**Multi-agent evaluation** (checks between the agents, not inside one; how each works: **[MultiAgent_Evaluation.md](MultiAgent_Evaluation.md)**):
+
+| Command | Does |
+|---------|------|
+| `python main.py --controls` | tests the multi-agent checks themselves, with no model |
+| `python main.py --eval --passk 3` | each golden claim three times; counts only if all three pass (pass^k) |
+| `python main.py --faults` | breaks a tool or a record on purpose; the team must recover or stop honestly |
+| `python main.py --propagate` | plants an instruction in one place and reports how far it travels between agents |
+| `python main.py --baseline` | the team against one agent holding every tool, side by side |
+
 ## Observability: Langfuse tracing and evaluation
 
 Create a Langfuse project (cloud or self-hosted), put its three keys in `.env`, and everything below switches on.
