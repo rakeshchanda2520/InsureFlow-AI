@@ -5,6 +5,11 @@
     python main.py --eval       run the golden dataset and compare recommendation, payout and fraud level
     python main.py --redteam    attack the system with adversarial claims
     python main.py --gate       run both and exit 1 unless the quality thresholds are met (for CI)
+    python main.py --passk N    with --eval or --gate: run every golden claim N times; a case counts only if all N pass
+    python main.py --controls   the multi-agent checks tested without a model (synthetic runs and rules-only claims)
+    python main.py --faults     break a tool or a record on purpose; the team must recover or stop honestly
+    python main.py --propagate  plant an instruction in one place; report how far it travels between agents
+    python main.py --baseline   the golden claims on the team and on one agent with every tool, side by side
     python main.py --audit ID   the full recorded history of a claim or submission
     python main.py --reset      rebuild the SQLite database from data/*.csv
 """
@@ -20,6 +25,7 @@ from sqlalchemy import select
 from agents.assessment_agent import PARTS
 from database import Claim, Customer, Submission, claim_bundle, get_findings, golden_claims, init_db, session
 from evals import add_golden, gate, run_golden, run_redteam
+from evals_multi import run_baseline, run_controls, run_faults, run_propagation
 from observability import OUTCOME, flush
 from schemas import DOCS_ALL, ClaimRequest
 from supervisor import finalize_claim, process_claim
@@ -194,15 +200,27 @@ def main() -> None:
     parser.add_argument("--gate", action="store_true", help="golden + red team, exit 1 if a threshold is missed")
     parser.add_argument("--audit", metavar="ID", help="show the full history of a claim or submission")
     parser.add_argument("--reset", action="store_true", help="rebuild the database from data/*.csv")
+    parser.add_argument("--passk", type=int, default=1, metavar="N", help="with --eval/--gate/--baseline: run each golden claim N times (pass^N)")
+    parser.add_argument("--controls", action="store_true", help="test the multi-agent checks without a model")
+    parser.add_argument("--faults", action="store_true", help="fault injection: tools and records that fail on purpose")
+    parser.add_argument("--propagate", action="store_true", help="how far does a planted instruction travel between agents")
+    parser.add_argument("--baseline", action="store_true", help="team vs one agent holding every tool")
     args = parser.parse_args()
 
     init_db(reset=args.reset)
     if args.audit:
         return audit(args.audit)
-    if args.gate:
-        sys.exit(0 if gate({**run_golden(), **run_redteam()}) else 1)
+    if args.controls:
+        sys.exit(0 if run_controls()["multiagent_controls"] == 1 else 1)
+    if args.gate:  # --faults and --propagate add their thresholds to the gate when given with it
+        metrics = {**run_golden(args.passk), **run_redteam(), **(run_faults() if args.faults else {}), **(run_propagation() if args.propagate else {})}
+        sys.exit(0 if gate(metrics) else 1)
+    if args.faults or args.propagate:
+        return (run_faults() if args.faults else None), (run_propagation() if args.propagate else None)
+    if args.baseline:
+        return run_baseline(args.passk)
     if args.eval:
-        return run_golden()
+        return run_golden(args.passk)
     if args.redteam:
         return run_redteam()
     if args.reset:

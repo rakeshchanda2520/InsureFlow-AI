@@ -8,9 +8,10 @@ from andromeda.config import SupervisorConfig
 from andromeda.core.middleware.skills import SkillsMiddleware
 from andromeda.core.supervisor import Supervisor
 
-from agents import assessment_agent, claim_agent, fraud_agent, policy_agent
+from agents import assessment_agent, claim_agent, fraud_agent, policy_agent, solo_agent
 from database import (Customer, claim_bundle, claim_for_submission, get_findings, remember, save_finding, session,
                       set_outcome, stage_submission)
+from multiagent_evals import failure_tags, handoffs, passed, team_checks, trajectory
 from observability import OUTCOME, SUPERVISOR, event, observe, run_config, score_trace
 from schemas import ClaimRequest, ClaimResult
 from security import BLOCKED, SANDWICH, SUPERVISOR_RULES, supervisor_middleware, untrusted
@@ -40,8 +41,9 @@ def build_supervisor() -> Supervisor:
     return observe(Supervisor(agents=agents, config=config), SUPERVISOR)
 
 
-def process_claim(req: ClaimRequest, source: str = "manual") -> ClaimResult:
-    """Run one submission through the supervisor. Ends with a recommendation awaiting a human."""
+def process_claim(req: ClaimRequest, source: str = "manual", solo: bool = False) -> ClaimResult:
+    """Run one submission through the supervisor. Ends with a recommendation awaiting a human.
+    solo=True gives the same claim to one agent holding every tool: the baseline the team is compared with (--baseline)."""
     submission_id = stage_submission(req)
     # Everything a customer typed goes between tags, so the model and the input guardrails can tell it from instructions.
     request = (f'<submission id="{submission_id}" customer="{req.customer_id}" policy="{req.policy_id}" '
@@ -52,17 +54,22 @@ def process_claim(req: ClaimRequest, source: str = "manual") -> ClaimResult:
     # input guardrail only scans the latest one, so a seeded plan would hide the claimant's text from it.
     state = {"messages": [HumanMessage(content=request)], "plan": []}
     started = time.perf_counter()
-    reply = str(build_supervisor().supervise(state, **run_config(req.customer_id, submission_id, source))["messages"][-1].content)
+    if solo:
+        messages, reply = [], str(solo_agent.build().task(request, **run_config(req.customer_id, submission_id, source)) or "")
+    else:
+        messages = build_supervisor().supervise(state, **run_config(req.customer_id, submission_id, source))["messages"]
+        reply = str(messages[-1].content)
     latency = time.perf_counter() - started
     score_trace(submission_id, "latency_budget", latency <= LATENCY_BUDGET_S, f"{latency:.0f}s against a {LATENCY_BUDGET_S:.0f}s budget")
 
     claim_id = claim_for_submission(submission_id)
     if reply == BLOCKED:
         event("guardrail-blocked", submission_id, level="WARNING", claim_registered=claim_id is not None)
+    evidence = _team_evidence(submission_id, claim_id, messages)
     if claim_id is None:
         status = "BLOCKED" if reply == BLOCKED else "NOT_REGISTERED"
         set_outcome(submission_id, status)
-        return ClaimResult(submission_id=submission_id, claim_id=None, status=status, summary=reply, latency_s=latency)
+        return ClaimResult(submission_id=submission_id, claim_id=None, status=status, summary=reply, latency_s=latency, **evidence)
 
     with session() as s:
         claim, _, _ = claim_bundle(s, claim_id)
@@ -73,7 +80,23 @@ def process_claim(req: ClaimRequest, source: str = "manual") -> ClaimResult:
     decision = next((f for f in get_findings(claim_id) if f.name == "decision"), None)
     summary = decision.summary + " " + " ".join(decision.data["reasons"]) if reply == BLOCKED and decision else reply
     return ClaimResult(submission_id=submission_id, claim_id=claim_id, status=claim.status, recommendation=claim.recommendation,
-                       payout=claim.payout, summary=summary, latency_s=latency)
+                       payout=claim.payout, summary=summary, latency_s=latency, **evidence)
+
+
+def _team_evidence(submission_id: str, claim_id: str | None, messages: list) -> dict:
+    """The multi-agent checks for one finished run. The supervisor's own evaluators score its delegations on the trace as the run
+    ends; this repeats the same rules on the finished messages so a run can be gated without Langfuse, and adds the two checks that
+    need the claim's record (consistency across agents, the human gate)."""
+    checks = team_checks(messages, claim_id)
+    tags = failure_tags(checks)
+    for name in ("consistency", "human_gate"):
+        if name in checks:
+            score_trace(submission_id, name, checks[name].score, checks[name].note, "NUMERIC" if name == "consistency" else "BOOLEAN")
+    if checks:
+        score_trace(submission_id, "failure_tags", ",".join(tags) or "none", "MAST failure modes behind the checks that failed", "CATEGORICAL")
+    return {"handoffs": handoffs(trajectory(messages)) if messages else [],
+            "checks": {n: {"score": r.score, "note": r.note, "passed": passed(n, r)} for n, r in checks.items()},
+            "failure_tags": tags}
 
 
 def finalize_claim(claim_id: str, decision: str, note: str = "") -> str:

@@ -8,7 +8,7 @@ from observability import SPECIALIST, observe
 from security import SPECIALIST_RULES, specialist_middleware
 
 
-def make_agent(name: str, role: str, skill: str) -> Agent:
+def make_agent(name: str, role: str, skill: str, recursion_limit: int = 80) -> Agent:
     """A specialist whose tools are unlocked by its own skill.
 
     The agent is given no tools directly. Its tools are registered by name when its module is
@@ -28,7 +28,7 @@ def make_agent(name: str, role: str, skill: str) -> Agent:
                 f"{SPECIALIST_RULES}"
             ),
             middleware=specialist_middleware(skills),
-            recursion_limit=80,
+            recursion_limit=recursion_limit,
         )
     )
     return observe(agent, SPECIALIST)

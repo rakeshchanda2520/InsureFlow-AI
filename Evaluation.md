@@ -4,6 +4,9 @@ How the system judges itself: what is checked on each claim, by what, where the 
 what a bad result means. It follows the deck *Evaluation · Security · Observability Patterns for Trustworthy AI Agents*
 (22 patterns plus the maturity model), mapped onto the code in this folder.
 
+> **Multi-agent checks** (routing, handoffs between agents, cross-agent consistency, pass^k, fault injection, propagation, attribution) are in
+> **[MultiAgent_Evaluation.md](MultiAgent_Evaluation.md)**. This file covers how each single agent run is judged.
+
 **Contents**
 1. [The idea in one picture](#1-the-idea-in-one-picture)
 2. [What happens to one query](#2-what-happens-to-one-query)
