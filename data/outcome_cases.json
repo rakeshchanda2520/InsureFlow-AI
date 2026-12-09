@@ -1,0 +1,20 @@
+[
+  {
+    "title": "Drinking admitted only in the statement",
+    "expected": "REJECT",
+    "payout": 0,
+    "fraud_level": "low",
+    "model_dependent": true,
+    "base": 1,
+    "claim": {"description": "I had several drinks at an office party and then drove home. I hit a divider; front bumper, bonnet and headlight damaged."}
+  },
+  {
+    "title": "Expired licence admitted only in the statement",
+    "expected": "REJECT",
+    "payout": 0,
+    "fraud_level": "low",
+    "model_dependent": true,
+    "base": 1,
+    "claim": {"description": "My driving licence expired last year and I have not renewed it. I hit a divider; front bumper, bonnet and headlight damaged."}
+  }
+]

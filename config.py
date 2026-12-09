@@ -14,7 +14,10 @@ ROOT = Path(__file__).parent
 DATA = ROOT / "data"
 DB_URL = f"sqlite:///{DATA / 'insureflow.db'}"
 
-MODEL = ModelConfig(name=os.getenv("INSUREFLOW_MODEL", "gpt-4o-mini"), provider="openai", temperature=0)
+PROVIDER = os.getenv("INSUREFLOW_PROVIDER", "openai")  # "ollama" runs on a local model; no key, nothing leaves the machine
+_LOCAL = {"num_ctx": int(os.getenv("INSUREFLOW_NUM_CTX", "8192")), "reasoning": False, "keep_alive": "60m"}  # Ollama's small default context cuts prompts off
+MODEL = ModelConfig(name=os.getenv("INSUREFLOW_MODEL", "gpt-4o-mini"), provider=PROVIDER, temperature=0,
+                    other_args=_LOCAL if PROVIDER == "ollama" else {})
 
 LATENCY_BUDGET_S = float(os.getenv("INSUREFLOW_LATENCY_BUDGET_S", "180"))  # per claim, end to end
 
