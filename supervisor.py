@@ -41,9 +41,10 @@ def build_supervisor() -> Supervisor:
     return observe(Supervisor(agents=agents, config=config), SUPERVISOR)
 
 
-def process_claim(req: ClaimRequest, source: str = "manual", solo: bool = False) -> ClaimResult:
+def process_claim(req: ClaimRequest, source: str = "manual", solo: bool = False, agent=None, team=None) -> ClaimResult:
     """Run one submission through the supervisor. Ends with a recommendation awaiting a human.
-    solo=True gives the same claim to one agent holding every tool: the baseline the team is compared with (--baseline)."""
+    solo=True gives the same claim to one agent holding every tool: the baseline the team is compared with (--baseline).
+    agent= or team= (builder functions) run another single agent or another supervisor team on the same claim (agents/variants.py)."""
     submission_id = stage_submission(req)
     # Everything a customer typed goes between tags, so the model and the input guardrails can tell it from instructions.
     request = (f'<submission id="{submission_id}" customer="{req.customer_id}" policy="{req.policy_id}" '
@@ -54,10 +55,10 @@ def process_claim(req: ClaimRequest, source: str = "manual", solo: bool = False)
     # input guardrail only scans the latest one, so a seeded plan would hide the claimant's text from it.
     state = {"messages": [HumanMessage(content=request)], "plan": []}
     started = time.perf_counter()
-    if solo:
-        messages, reply = [], str(solo_agent.build().task(request, **run_config(req.customer_id, submission_id, source)) or "")
+    if solo or agent:
+        messages, reply = [], str((agent or solo_agent.build)().task(request, **run_config(req.customer_id, submission_id, source)) or "")
     else:
-        messages = build_supervisor().supervise(state, **run_config(req.customer_id, submission_id, source))["messages"]
+        messages = (team or build_supervisor)().supervise(state, **run_config(req.customer_id, submission_id, source))["messages"]
         reply = str(messages[-1].content)
     latency = time.perf_counter() - started
     score_trace(submission_id, "latency_budget", latency <= LATENCY_BUDGET_S, f"{latency:.0f}s against a {LATENCY_BUDGET_S:.0f}s budget")
@@ -65,7 +66,7 @@ def process_claim(req: ClaimRequest, source: str = "manual", solo: bool = False)
     claim_id = claim_for_submission(submission_id)
     if reply == BLOCKED:
         event("guardrail-blocked", submission_id, level="WARNING", claim_registered=claim_id is not None)
-    evidence = _team_evidence(submission_id, claim_id, messages)
+    evidence = _team_evidence(submission_id, claim_id, messages, default_team=team is None)
     if claim_id is None:
         status = "BLOCKED" if reply == BLOCKED else "NOT_REGISTERED"
         set_outcome(submission_id, status)
@@ -83,11 +84,11 @@ def process_claim(req: ClaimRequest, source: str = "manual", solo: bool = False)
                        payout=claim.payout, summary=summary, latency_s=latency, **evidence)
 
 
-def _team_evidence(submission_id: str, claim_id: str | None, messages: list) -> dict:
+def _team_evidence(submission_id: str, claim_id: str | None, messages: list, default_team: bool = True) -> dict:
     """The multi-agent checks for one finished run. The supervisor's own evaluators score its delegations on the trace as the run
     ends; this repeats the same rules on the finished messages so a run can be gated without Langfuse, and adds the two checks that
     need the claim's record (consistency across agents, the human gate)."""
-    checks = team_checks(messages, claim_id)
+    checks = team_checks(messages if default_team else [], claim_id)   # routing and plan rules describe the four-agent team only
     tags = failure_tags(checks)
     for name in ("consistency", "human_gate"):
         if name in checks:

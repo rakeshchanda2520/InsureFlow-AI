@@ -26,7 +26,7 @@ STEPS = {
     "fraud_agent": ["load_skill", "get_claim_history", "detect_duplicate", "check_claim_frequency", "calculate_fraud_score", "generate_fraud_report"],
     "assessment_agent": ["load_skill", "estimate_damage", "calculate_depreciation", "calculate_deductible", "calculate_payout", "generate_decision"],
 }
-ACTION_BUDGET = {"supervisor": 20, "solo_agent": 30}  # tool calls per run; any specialist gets 12
+ACTION_BUDGET = {"supervisor": 20, "solo_agent": 30, "intake_agent": 30}  # tool calls per run; any specialist gets 12
 SPECIALIST_BUDGET = 12
 
 _AMOUNT = re.compile(r"₹\s?[\d,]+")
